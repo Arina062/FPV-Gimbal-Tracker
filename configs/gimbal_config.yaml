@@ -1,0 +1,32 @@
+serial:
+  port: "/dev/ttyUSB0"
+  baud_rate: 115200
+  timeout: 0.05
+  init_delay: 2.0
+
+video:
+  device_index: 2        # /dev/video2 (EasyCap)
+  flip_frame: false
+  buffer_size: 1
+
+gimbal:
+  min_us: 1000
+  max_us: 2000
+  center_us: 1500
+  invert_yaw: 1          # -1, если убегает от руки по горизонтали
+  invert_pitch: 1        # -1, если убегает от руки по вертикали
+
+control:
+  kp_yaw: 120.0
+  kp_pitch: 100.0
+  max_step_us: 90.0
+  deadzone_px: 45
+  move_cooldown: 0.65    # достаточно времени, чтобы подвес полностью замер
+  confirm_frames: 2      # сколько кадров подряд движение должно быть вне центра
+
+motion:
+  min_contour_area: 1000 # игнорировать мелкий шум
+  max_area_ratio: 0.70
+  threshold: 20          # 45-50, если в маске есть белый шум
+  blur_kernel: 9         # нечётное число для medianBlur
+  border_crop_px: 24     # обрезка дрожащих краёв CVBS по периметру

@@ -1,8 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
 .venv/
 venv/
-__pycache__/
-*.pyc
-.idea/
+
+# Weights & media
+weights/*.pt
+weights/*.onnx
+*.mp4
+*.avi
+
+# IDE & OS
 .vscode/
-*.pt
-*.onnx
+.idea/
+.DS_Store
