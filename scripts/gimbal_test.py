@@ -13,9 +13,12 @@ def main() -> None:
 
     ser_cfg = cfg["serial"]
     gim_cfg = cfg["gimbal"]
-    center = int(gim_cfg["center_us"])
-    min_us = int(gim_cfg["min_us"])
-    max_us = int(gim_cfg["max_us"])
+    pitch_min = int(gim_cfg["pitch_min_us"])
+    pitch_max = int(gim_cfg["pitch_max_us"])
+    pitch_center = int(gim_cfg["pitch_center_us"])
+    yaw_min = int(gim_cfg["yaw_min_us"])
+    yaw_max = int(gim_cfg["yaw_max_us"])
+    yaw_center = int(gim_cfg["yaw_center_us"])
 
     ser = serial.Serial(ser_cfg["port"], int(ser_cfg["baud_rate"]), timeout=1.0)
     time.sleep(float(ser_cfg["init_delay"]))
@@ -27,22 +30,25 @@ def main() -> None:
         print(f"-> {pitch_us},{yaw_us} | Arduino: {reply}")
 
     try:
-        send(center, center)
-        print(f"Ручной тест ({min_us}..{max_us}). Ввод: 'pitch yaw', 'c' — центр, 'q' — выход.")
+        send(pitch_center, yaw_center)
+        print(
+            f"Ручной тест (Pitch: {pitch_min}..{pitch_max}, Yaw: {yaw_min}..{yaw_max}).\n"
+            f"Ввод: 'pitch yaw', 'c' — центр ({pitch_center} {yaw_center}), 'q' — выход."
+        )
         while True:
             raw = input("pitch yaw > ").strip().lower()
             if raw == "q":
                 break
             if raw == "c":
-                send(center, center)
+                send(pitch_center, yaw_center)
                 continue
             parts = raw.split()
             if len(parts) == 2 and all(p.isdigit() for p in parts):
                 send(int(parts[0]), int(parts[1]))
             else:
-                print(f"Нужны два числа от {min_us} до {max_us}, например: 1350 1650")
+                print(f"Нужны два числа, например: {pitch_center} {yaw_center}")
     finally:
-        send(center, center)
+        send(pitch_center, yaw_center)
         ser.close()
 
 
