@@ -23,12 +23,16 @@ def clamp(val: float, low: float, high: float) -> float:
 
 class GimbalController:
     def __init__(self, serial_cfg: dict, gimbal_cfg: dict) -> None:
-        self.min_us = float(gimbal_cfg["min_us"])
-        self.max_us = float(gimbal_cfg["max_us"])
-        self.center_us = float(gimbal_cfg["center_us"])
+        self.pitch_min = float(gimbal_cfg["pitch_min_us"])
+        self.pitch_max = float(gimbal_cfg["pitch_max_us"])
+        self.pitch_center = float(gimbal_cfg["pitch_center_us"])
 
-        self.pitch = self.center_us
-        self.yaw = self.center_us
+        self.yaw_min = float(gimbal_cfg["yaw_min_us"])
+        self.yaw_max = float(gimbal_cfg["yaw_max_us"])
+        self.yaw_center = float(gimbal_cfg["yaw_center_us"])
+
+        self.pitch = self.pitch_center
+        self.yaw = self.yaw_center
 
         self.ser = serial.Serial(
             serial_cfg["port"],
@@ -40,8 +44,8 @@ class GimbalController:
         self.center()
 
     def send(self, pitch_us: float, yaw_us: float) -> None:
-        self.pitch = clamp(pitch_us, self.min_us, self.max_us)
-        self.yaw = clamp(yaw_us, self.min_us, self.max_us)
+        self.pitch = clamp(pitch_us, self.pitch_min, self.pitch_max)
+        self.yaw = clamp(yaw_us, self.yaw_min, self.yaw_max)
 
         cmd = f"{int(round(self.pitch))},{int(round(self.yaw))}\n"
         self.ser.write(cmd.encode("ascii"))
@@ -52,7 +56,13 @@ class GimbalController:
         self.send(self.pitch + delta_pitch, self.yaw + delta_yaw)
 
     def center(self) -> None:
-        self.send(self.center_us, self.center_us)
+        self.send(self.pitch_center, self.yaw_center)
+
+    def at_limit(self) -> bool:
+        return (
+            self.pitch in (self.pitch_min, self.pitch_max)
+            or self.yaw in (self.yaw_min, self.yaw_max)
+        )
 
     def close(self) -> None:
         try:
@@ -63,7 +73,6 @@ class GimbalController:
 
 def preprocess_gray(frame: np.ndarray, blur_k: int) -> np.ndarray:
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    # Компенсируем скачки автоэкспозиции (AGC) аналоговой камеры
     offset = int(round(128.0 - float(np.mean(gray))))
     norm = np.clip(gray.astype(np.int16) + offset, 0, 255).astype(np.uint8)
     return cv2.medianBlur(norm, blur_k)
@@ -87,7 +96,7 @@ def main() -> None:
     max_step = float(ctrl_cfg["max_step_us"])
     deadzone = int(ctrl_cfg["deadzone_px"])
     cooldown = float(ctrl_cfg["move_cooldown"])
-    confirm_frames = int(ctrl_cfg["confirm_frames"])
+    confirm_frames = max(1, int(ctrl_cfg["confirm_frames"]))
 
     min_area = float(motion_cfg["min_contour_area"])
     max_area_ratio = float(motion_cfg["max_area_ratio"])
@@ -104,15 +113,15 @@ def main() -> None:
         raise RuntimeError(f"Не удалось открыть /dev/video{video_cfg['device_index']}")
 
     flip_frame = bool(video_cfg["flip_frame"])
-    open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-    close_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (15, 15))
+    open_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    dilate_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))
 
     frame_buf: deque[np.ndarray] = deque(maxlen=3)
-    tracking_enabled = False  # Старт в паузе, чтобы сначала проверить маску
+    tracking_enabled = False
     settle_until = time.monotonic() + 0.5
     hit_streak = 0
 
-    print("Клавиши: [Space] — вкл/выкл слежение, [c] — центр, [q] — выход.")
+    print("Клавиши: [Space] — старт/пауза, [c] — центр, '[' / ']' — порог -/+, [q] — выход.")
 
     try:
         while True:
@@ -129,11 +138,11 @@ def main() -> None:
 
             now = time.monotonic()
             thresh = np.zeros((h, w), dtype=np.uint8)
-            best_area = 0.0
+            raw_max_area = 0.0
             status = "PAUSED" if not tracking_enabled else "TRACKING"
 
             if tracking_enabled and now < settle_until:
-                status = "SETTLING..."
+                status = "SETTLING"
                 frame_buf.clear()
                 hit_streak = 0
             else:
@@ -154,15 +163,18 @@ def main() -> None:
                         thresh[:, -border_crop:] = 0
 
                     thresh = cv2.morphologyEx(thresh, cv2.MORPH_OPEN, open_kernel)
-                    thresh = cv2.morphologyEx(thresh, cv2.MORPH_CLOSE, close_kernel)
+                    thresh = cv2.dilate(thresh, dilate_kernel, iterations=2)
 
                     contours, _ = cv2.findContours(
                         thresh, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE
                     )
 
                     best_cnt = None
+                    best_area = 0.0
                     for cnt in contours:
                         area = cv2.contourArea(cnt)
+                        if area > raw_max_area:
+                            raw_max_area = area
                         if min_area <= area <= max_area and area > best_area:
                             best_area = area
                             best_cnt = cnt
@@ -178,8 +190,7 @@ def main() -> None:
                         cv2.circle(frame, (obj_cx, obj_cy), 5, (0, 0, 255), -1)
                         cv2.line(frame, (frame_cx, frame_cy), (obj_cx, obj_cy), (0, 255, 255), 2)
 
-                        outside_deadzone = abs(dx) > deadzone or abs(dy) > deadzone
-                        if outside_deadzone:
+                        if abs(dx) > deadzone or abs(dy) > deadzone:
                             hit_streak += 1
                         else:
                             hit_streak = 0
@@ -195,13 +206,16 @@ def main() -> None:
                                 step_pitch = clamp(err_y * kp_pitch * invert_pitch, -max_step, max_step)
 
                             gimbal.step(step_pitch, step_yaw)
+                            print(
+                                f"[MOVE] dx={dx:+4d} dy={dy:+4d} area={int(best_area):5d} "
+                                f"-> P:{int(gimbal.pitch)} Y:{int(gimbal.yaw)}"
+                            )
                             settle_until = now + cooldown
                             frame_buf.clear()
                             hit_streak = 0
                     else:
                         hit_streak = 0
 
-            # Мёртвая зона и прицел
             cv2.rectangle(
                 frame,
                 (frame_cx - deadzone, frame_cy - deadzone),
@@ -211,15 +225,12 @@ def main() -> None:
             )
             cv2.drawMarker(frame, (frame_cx, frame_cy), (255, 200, 0), cv2.MARKER_CROSS, 16, 1)
 
-            limit_flag = ""
-            if gimbal.pitch in (gimbal.min_us, gimbal.max_us) or gimbal.yaw in (gimbal.min_us, gimbal.max_us):
-                limit_flag = " [LIMIT]"
-
+            limit_flag = " [LIMIT]" if gimbal.at_limit() else ""
             hud = (
                 f"{status}{limit_flag} | P:{int(gimbal.pitch)} Y:{int(gimbal.yaw)} "
-                f"| Area:{int(best_area)}"
+                f"| Thr:{motion_thresh} | RawArea:{int(raw_max_area)}"
             )
-            cv2.putText(frame, hud, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.58, (0, 255, 255), 2)
+            cv2.putText(frame, hud, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2)
 
             cv2.imshow("FPV Gimbal Motion Tracker", frame)
             cv2.imshow("Motion Mask", thresh)
@@ -232,11 +243,17 @@ def main() -> None:
                 frame_buf.clear()
                 hit_streak = 0
                 settle_until = time.monotonic() + 0.3
+                print(f"[STATE] {'TRACKING' if tracking_enabled else 'PAUSED'}")
             elif key == ord("c"):
                 gimbal.center()
                 frame_buf.clear()
                 hit_streak = 0
                 settle_until = time.monotonic() + cooldown
+                print(f"[STATE] CENTERED ({int(gimbal.pitch)}, {int(gimbal.yaw)})")
+            elif key == ord("]"):
+                motion_thresh = min(120, motion_thresh + 2)
+            elif key == ord("["):
+                motion_thresh = max(5, motion_thresh - 2)
     finally:
         cap.release()
         cv2.destroyAllWindows()

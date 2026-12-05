@@ -6,27 +6,41 @@ serial:
 
 video:
   device_index: 2        # /dev/video2 (EasyCap)
-  flip_frame: false
+  flip_frame: false      # на столе картинка не перевёрнута
   buffer_size: 1
 
 gimbal:
-  min_us: 1000
-  max_us: 2000
-  center_us: 1500
-  invert_yaw: 1          # -1, если убегает от руки по горизонтали
-  invert_pitch: 1        # -1, если убегает от руки по вертикали
+  pitch_min_us: 1500     # 1500 = вертикально вверх (потолок)
+  pitch_max_us: 2000     # 2000 = наклон вниз (в стол)
+  pitch_center_us: 1700  # 1700 = ровно в горизонт
+  yaw_min_us: 1000       # 1000 = поворот влево
+  yaw_max_us: 2000       # 2000 = поворот вправо
+  yaw_center_us: 1500
+  invert_yaw: 1
+  invert_pitch: 1
 
 control:
-  kp_yaw: 120.0
-  kp_pitch: 100.0
-  max_step_us: 90.0
+  kp_yaw: 100.0
+  kp_pitch: 70.0
+  max_step_us: 80.0
   deadzone_px: 45
-  move_cooldown: 0.65    # достаточно времени, чтобы подвес полностью замер
-  confirm_frames: 2      # сколько кадров подряд движение должно быть вне центра
+  move_cooldown: 0.45
+  confirm_frames: 1
 
 motion:
-  min_contour_area: 1000 # игнорировать мелкий шум
+  min_contour_area: 600
   max_area_ratio: 0.70
-  threshold: 20          # 45-50, если в маске есть белый шум
-  blur_kernel: 9         # нечётное число для medianBlur
-  border_crop_px: 24     # обрезка дрожащих краёв CVBS по периметру
+  threshold: 30          # подстройка на лету клавишами '[' и ']'
+  blur_kernel: 7
+  border_crop_px: 16
+
+yolo:
+  model_path: "weights/yolo11n.pt"   # скачается автоматически при первом запуске
+  imgsz: 320                         # 320 даёт хороший FPS на CPU; можно поднять до 416
+  conf: 0.40                         # порог уверенности детекции
+  default_mode: "person"             # "person", "objects" (телефон/кружка/бутылка) или "all"
+  speed_yaw_us: 240.0                # скорость доворота по Yaw (мкс/сек при цели у края)
+  speed_pitch_us: 150.0              # скорость по Pitch ниже, т.к. рабочий ход 1500..2000 острее
+  max_step_us: 35.0                  # ограничение шага за один кадр
+  deadzone_px: 35                    # мёртвая зона в центре (пиксели)
+  smooth_alpha: 0.60                 # сглаживание центра рамки (меньше = плавнее, но чуть инертнее)
